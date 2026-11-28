@@ -59,7 +59,7 @@ collected" or "not connected"), never as a fabricated `0`.
 From npm:
 
 ```
-npm install dsh-coding-time@0.1.1
+npm install dsh-coding-time@0.1.2
 dsh plugin --profile web add dsh-coding-time
 ```
 
@@ -91,6 +91,12 @@ See [docs/INSTALL.md](docs/INSTALL.md) for details.
 `idleThresholdSeconds` must be at least `heartbeatIntervalSeconds`. Unknown
 fields, credential fields, invalid numbers, invalid timezones and non-absolute
 directories are rejected rather than silently clamped.
+
+## What's new in 0.1.2
+
+- Uses compact, date-bounded summaries for header and bundle views, skipping full Git working-tree scans and full-only aggregation in those views.
+- Counts JSONL records with asynchronous streaming and reuses counts for unchanged journal shards, reducing blocking reads and temporary memory.
+- Makes the dashboard time-first and the per-project file-change tables collapsible; collected data and unknown-value semantics remain unchanged.
 
 ## What's new in 0.1.1
 

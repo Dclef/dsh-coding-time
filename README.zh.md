@@ -51,7 +51,7 @@ Node 内建模块；设置表单使用宿主提供的 `@deepseek-ai/schemastery`
 从 npm 安装：
 
 ```
-npm install dsh-coding-time@0.1.1
+npm install dsh-coding-time@0.1.2
 dsh plugin --profile web add dsh-coding-time
 ```
 
@@ -82,6 +82,12 @@ Harness 实例。详见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 `idleThresholdSeconds` 不得小于 `heartbeatIntervalSeconds`。未知字段、凭据
 字段、非法数值 / 时区、非绝对目录一律报错，而不是静默修正。
+
+## 0.1.2 更新
+
+- 标题栏与插件摘要改用按日期范围的轻量统计，跳过完整 Git 工作区扫描和仅完整看板需要的聚合。
+- JSONL 行数改为异步分块统计；未变化的日志分片复用计数，减少阻塞读取和临时内存。
+- 看板改为以时长和按日活动为先的简洁层级，项目文件变更可独立折叠；不改变采集数据与缺失值语义。
 
 ## 0.1.1 更新
 

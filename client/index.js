@@ -178,15 +178,17 @@
                 }),
                 headerButtonOpen: { color: C.accent, borderColor: C.borderStrong, background: C.accentWash },
 
-                /* KPI 指标带：卡片式分区 + 首格强调色引导线 */
+                /* WakaTime-inspired KPI band: time first, quiet dividers instead of a card mosaic. */
                 metrics: cx({
-                    display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: V.gap.md,
+                    display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 0,
+                    borderTop: hr(C.borderSoft), borderBottom: hr(C.borderSoft),
                 }),
                 metric: cx({
-                    padding: '16px 18px', border: hr(C.borderSoft), borderRadius: V.radius.lg,
-                    background: C.cardSoft, boxShadow: C.softShadow,
+                    padding: '14px 16px', border: 0, borderRight: hr(C.borderSoft),
+                    borderRadius: 0, background: 'transparent', boxShadow: 'none',
                 }, col(V.gap.xs)),
-                metricLabel: { fontSize: V.font.sm, color: C.secondary, letterSpacing: '0.06em', textTransform: 'uppercase' },
+                metricPrimary: { borderLeft: '2px solid ' + C.accent },
+                metricLabel: { fontSize: V.font.sm, color: C.secondary, letterSpacing: '0.02em', textTransform: 'none' },
                 metricValue: { fontSize: V.font.hero, fontWeight: 650, letterSpacing: '-0.03em', lineHeight: V.line.tight, color: C.text, ...TABULAR },
                 metricValueMuted: { fontSize: '15px', fontWeight: 500, lineHeight: 1.7, color: C.tertiary },
                 metricHint: { fontSize: V.font.sm, color: C.tertiary, lineHeight: V.line.hint },
@@ -199,7 +201,12 @@
                 sectionHint: { margin: '2px 0 0', fontSize: V.font.sm, color: C.tertiary },
 
                 /* 表格：包一层柔和卡片，表头用小写字母间距做数据台质感 */
-                tableWrap: cx({ overflowX: 'auto', border: hr(C.borderSoft), borderRadius: V.radius.lg, background: C.card, boxShadow: C.softShadow }),
+                tableWrap: cx({ overflowX: 'auto', border: hr(C.borderSoft), borderRadius: V.radius.md, background: C.card, boxShadow: 'none' }),
+                workingProject: { borderBottom: hr(C.borderSoft) },
+                workingProjectSummary: { cursor: 'pointer', padding: '11px 12px', color: C.text, fontSize: V.font.base, fontWeight: 600 },
+                workingProjectPath: { display: 'inline-block', maxWidth: 'calc(100% - 130px)', verticalAlign: 'top', wordBreak: 'break-all' },
+                workingProjectCount: cx({ float: 'right', color: C.tertiary, fontSize: V.font.sm, fontWeight: 500 }, TABULAR),
+                workingProjectBody: { padding: '2px 10px 12px' },
                 table: { width: '100%', borderCollapse: 'collapse', fontSize: V.font.base },
                 th: cx({ padding: '10px 12px', textAlign: 'right', fontSize: V.font.xs, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: C.tertiary, borderBottom: hr(C.border), whiteSpace: 'nowrap' }),
                 thFirst: cx({ padding: '10px 12px', textAlign: 'left', fontSize: V.font.xs, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: C.tertiary, borderBottom: hr(C.border) }),
@@ -391,6 +398,7 @@
                     'recent.activity': '活动记录',
                     'git.title': '文件变更',
                     'git.hint': '当前 Git 工作区差异，不受工时日期范围影响；不代表 AI/人工归因，也不是 Git 提交历史。',
+                    'git.changedFiles': '个文件已变更',
                     'git.notProvided': '尚未提供文件状态（后端未返回工作区数据）。',
                     'git.observedAt': '检测时间',
                     'git.truncated': '结果已截断，仅显示部分文件。',
@@ -560,6 +568,7 @@
                     'recent.activity': 'Activity',
                     'git.title': 'File changes',
                     'git.hint': 'Current Git working-tree changes; independent of the time range, not an AI/human attribution, and not Git commit history.',
+                    'git.changedFiles': 'files changed',
                     'git.notProvided': 'File status not provided yet (no working-tree data from the backend).',
                     'git.observedAt': 'Checked at',
                     'git.truncated': 'Results truncated; only some files are shown.',
@@ -962,8 +971,8 @@
                 return API_BASE + path + (query === '' ? '' : '?' + query);
             }
 
-            function summaryUrl(preset) {
-                return apiUrl('/summary', { preset: normalizePreset(preset) });
+            function summaryUrl(preset, compact = false) {
+                return apiUrl('/summary', { preset: normalizePreset(preset), compact: compact === true ? 'true' : undefined });
             }
 
             function exportUrl(preset) {
@@ -1238,7 +1247,7 @@
              * Hooks
              * ------------------------------------------------------------------ */
 
-            function useSummary(preset) {
+            function useSummary(preset, compact = false) {
                 const [state, setState] = react.useState({ status: 'loading', data: null, error: null, refreshing: false });
                 const [nonce, setNonce] = react.useState(0);
                 react.useEffect(() => {
@@ -1247,7 +1256,7 @@
                     setState(previous => (previous.data !== null
                         ? { status: 'ready', data: previous.data, error: null, refreshing: true }
                         : { status: 'loading', data: null, error: null, refreshing: false }));
-                    fetchJson(summaryUrl(preset), { signal: controller?.signal })
+                    fetchJson(summaryUrl(preset, compact), { signal: controller?.signal })
                         .then(body => {
                             if (!alive) return;
                             const summary = normalizeSummary(body);
@@ -1271,7 +1280,7 @@
                         alive = false;
                         if (controller !== undefined) controller.abort();
                     };
-                }, [preset, nonce]);
+                }, [preset, compact, nonce]);
                 const refresh = react.useCallback(() => setNonce(value => value + 1), []);
                 return { state, refresh };
             }
@@ -1381,11 +1390,14 @@
             function MetricCell(props = {}) {
                 const valueText = typeof props.value === 'string' ? props.value : null;
                 const bigStyle = valueText !== null && valueText.length > 8 ? S.metricValueMuted : S.metricValue;
-                return h('div', { style: S.metric, 'data-metric': props.metric },
+                const metricStyle = props.metric === 'total' ? cx(S.metric, S.metricPrimary) : S.metric;
+                const valueStyle = props.muted === true ? S.metricValueMuted
+                    : (props.metric === 'total' ? cx(bigStyle, { color: C.accent }) : bigStyle);
+                return h('div', { style: metricStyle, 'data-metric': props.metric },
                     h('div', { style: S.metricLabel }, props.label),
                     valueText !== null
                         // 空缺标记（未采集/未接入）用小字，不冒充一个像数据的数字。
-                        ? h('div', { style: props.muted === true ? S.metricValueMuted : bigStyle, 'data-role': 'metric-value' }, valueText)
+                        ? h('div', { style: valueStyle, 'data-role': 'metric-value' }, valueText)
                         : (props.children ?? null),
                     props.hint !== undefined ? h('div', { style: S.metricHint }, props.hint) : null);
             }
@@ -1670,12 +1682,17 @@
                                 h('div', { style: S.sectionHint }, stateLine !== null ? stateLine : tr('git.clean')),
                                 reason);
                         }
-                        return h('div', { key: pIndex, style: stack(V.gap.sm) },
-                            h('div', { style: S.sectionTitle }, project.project || project.repoRoot || '—'),
-                            stateLine !== null ? h('div', { style: S.sectionHint }, stateLine) : null,
-                            reason,
-                            project.truncated === true ? h('div', { style: S.sectionHint }, tr('git.truncated')) : null,
-                            table);
+                        const projectPath = project.project || project.repoRoot || '—';
+                        const changedCount = formatNumber(project.files.length, lang) ?? project.files.length;
+                        return h('details', { key: pIndex, style: S.workingProject, 'data-role': 'working-tree-project' },
+                            h('summary', { style: S.workingProjectSummary },
+                                h('span', { style: S.workingProjectPath, title: projectPath }, projectPath),
+                                h('span', { style: S.workingProjectCount }, changedCount + ' ' + tr('git.changedFiles'))),
+                            h('div', { style: S.workingProjectBody },
+                                stateLine !== null ? h('div', { style: S.sectionHint }, stateLine) : null,
+                                reason,
+                                project.truncated === true ? h('div', { style: S.sectionHint }, tr('git.truncated')) : null,
+                                table));
                     })));
             }
 
@@ -1770,6 +1787,7 @@
                     summary !== null
                         ? h(Metrics, { totals: summary.totals, humanStatus: summary.humanStatus, lang, tr })
                         : null,
+                    summary !== null ? h(DaySection, { summary, lang, tr }) : null,
                     summary !== null
                         ? h('section', { style: S.section, 'data-role': 'projects-section' },
                             h(SectionHead, { title: tr('section.projects'), hint: tr('section.projectsHint') }),
@@ -1782,7 +1800,6 @@
                                 tr,
                             }))
                         : null,
-                    summary !== null ? h(DaySection, { summary, lang, tr }) : null,
                     summary !== null && props.compact !== true ? h(RecentList, { summary, lang, tr }) : null,
                     summary !== null && props.compact !== true ? h(WorkingTreePanel, { workingTree: summary.workingTree, lang, tr }) : null);
             }
@@ -2261,7 +2278,7 @@
                 const lang = useLang();
                 const tr = translator(lang);
                 const [open, setOpen] = react.useState(false);
-                const { state, refresh } = useSummary('today');
+                const { state, refresh } = useSummary('today', true);
                 const totals = state.data?.totals ?? null;
                 const ai = totals === null ? null : formatDuration(totals.aiSeconds, lang);
                 const label = ai === null ? tr('header.aiToday') : tr('header.aiToday') + ' ' + ai;
@@ -2357,7 +2374,7 @@
             function BundleSummary() {
                 const lang = useLang();
                 const tr = translator(lang);
-                const { state } = useSummary('today');
+                const { state } = useSummary('today', true);
                 const totals = state.data?.totals ?? null;
                 const ai = totals === null ? null : formatDuration(totals.aiSeconds, lang);
                 return h('p', { style: cx(S.meta, { margin: 0 }), 'data-role': 'bundle-summary' },

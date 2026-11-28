@@ -913,18 +913,21 @@ test('editable=true 但配置读取失败：错误态 + 重试按钮，不渲染
  * -------------------------------------------------------------------------- */
 
 test('plugins.bundle.config：summary 视图只给一行摘要，page 视图给仪表盘 + 表单', async () => {
-    hostState.fetch = defaultFetch();
+    const fetcher = defaultFetch();
+    hostState.fetch = fetcher;
     hostState.document = makeDocument();
     const plugin = mountPlugin();
     const Bundle = plugin.seats.find(seat => seat.name === 'plugins.bundle.config').component;
 
     const summaryTree = await settle(plugin.runtime, Bundle, { view: 'summary' });
     const summaryText = textOf(summaryTree).join(' ');
+    assert.equal(fetcher.calls.find(call => call.url.includes('/summary')).url, '/plugins/dsh-coding-time/api/summary?preset=today&compact=true');
     assert.match(summaryText, /今日 AI 活跃/);
     assert.match(summaryText, /1 小时 0 分/);
     assert.equal(findOne(summaryTree, node => node.props?.['data-role'] === 'settings-fields'), null);
 
     const pageTree = await settle(plugin.runtime, Bundle, { view: 'page' });
+    assert.ok(fetcher.calls.some(call => call.url === '/plugins/dsh-coding-time/api/summary?preset=today'), 'full page keeps the complete summary request');
     assert.ok(findOne(pageTree, node => node.props?.['data-role'] === 'metrics') !== null);
     assert.ok(findOne(pageTree, node => node.props?.['data-role'] === 'settings-fields') !== null);
 });
@@ -938,7 +941,7 @@ test('会话头入口只请求今日摘要，展开后给合计与前三项目',
     let tree = await settle(plugin.runtime, Header, {});
 
     assert.equal(fetcher.calls.filter(call => call.url.includes('/summary')).length, 1);
-    assert.equal(fetcher.calls[0].url, '/plugins/dsh-coding-time/api/summary?preset=today');
+    assert.equal(fetcher.calls[0].url, '/plugins/dsh-coding-time/api/summary?preset=today&compact=true');
     assert.match(textOf(tree).join(' '), /今日 AI/);
 
     findOne(tree, node => node.type === 'button' && node.props['aria-haspopup'] === 'dialog').props.onClick();
@@ -997,6 +1000,7 @@ test('__test 纯函数：URL 编码、preset 兜底、null 语义、补丁与 42
     const t = plugin.module.__test;
 
     assert.equal(t.summaryUrl('week'), '/plugins/dsh-coding-time/api/summary?preset=week');
+    assert.equal(t.summaryUrl('today', true), '/plugins/dsh-coding-time/api/summary?preset=today&compact=true');
     assert.equal(t.summaryUrl('tomorrow'), '/plugins/dsh-coding-time/api/summary?preset=today', '未知 preset 必须收敛到 today');
     assert.equal(t.apiUrl('/export', { format: 'csv', preset: 'a b&c=d' }), '/plugins/dsh-coding-time/api/export?format=csv&preset=a+b%26c%3Dd');
     assert.equal(t.apiUrl('/config', { unused: undefined, empty: '' }), '/plugins/dsh-coding-time/api/config');
@@ -1313,14 +1317,24 @@ test('文件变更面板：真实 workingTree 渲染 + 行数可见 + 未知 nul
     const workingTree = {
         observedAt: '2026-11-05T01:19:00.000Z',
         truncated: false,
-        projects: [{
-            project: '/p', repoRoot: '/p', status: 'ok', observedAt: '2026-11-05T01:19:00.000Z',
-            truncated: false,
-            files: [
-                { path: 'src/a.js', oldPath: null, status: 'modified', indexStatus: ' ', worktreeStatus: 'M', addedLines: 5, deletedLines: 2, binary: false },
-                { path: 'new.md', oldPath: null, status: 'untracked', indexStatus: '?', worktreeStatus: '?', addedLines: null, deletedLines: null, binary: false },
-            ],
-        }],
+        projects: [
+            {
+                project: '/p', repoRoot: '/p', status: 'ok', observedAt: '2026-11-05T01:19:00.000Z',
+                truncated: false,
+                files: [
+                    { path: 'src/a.js', oldPath: null, status: 'modified', indexStatus: ' ', worktreeStatus: 'M', addedLines: 5, deletedLines: 2, binary: false },
+                    { path: 'new.md', oldPath: null, status: 'untracked', indexStatus: '?', worktreeStatus: '?', addedLines: null, deletedLines: null, binary: false },
+                ],
+            },
+            {
+                project: '/q', repoRoot: '/q', status: 'ok', observedAt: '2026-11-05T01:19:00.000Z',
+                truncated: false,
+                files: [
+                    { path: 'lib/b.ts', oldPath: null, status: 'modified', indexStatus: ' ', worktreeStatus: 'M', addedLines: 2, deletedLines: 1, binary: false },
+                ],
+            },
+            { project: '/not-git', repoRoot: '/not-git', status: 'not_git', observedAt: '2026-11-05T01:19:00.000Z', truncated: false, reason: 'not a repository', files: [] },
+        ],
     };
     const fetcher = makeFetch((url) => {
         if (url.includes('/summary')) return jsonResponse(summaryBody({ workingTree }));
@@ -1335,6 +1349,22 @@ test('文件变更面板：真实 workingTree 渲染 + 行数可见 + 未知 nul
     const panel = findOne(tree, node => node.type === 'section' && node.props['data-role'] === 'working-tree');
     assert.ok(panel !== null, '文件变更面板必须真实挂载');
     const panelText = textOf(panel).join(' ');
+    const disclosures = findAll(panel, node => node.type === 'details' && node.props['data-role'] === 'working-tree-project');
+    assert.equal(disclosures.length, 2, 'only projects with changed files get disclosure controls');
+    for (const disclosure of disclosures) {
+        assert.equal(disclosure.props.open, undefined, 'each project starts collapsed');
+        assert.equal(disclosure.props.name, undefined, 'project disclosures can open independently');
+        assert.ok(findOne(disclosure, node => node.type === 'summary') !== null, 'native summary provides the keyboard-accessible toggle');
+    }
+    const firstProjectText = textOf(disclosures[0]).join(' ');
+    const secondProjectText = textOf(disclosures[1]).join(' ');
+    assert.match(firstProjectText, /\/p/);
+    assert.match(firstProjectText, /2 个文件已变更/);
+    assert.match(firstProjectText, /src\/a\.js/);
+    assert.match(secondProjectText, /\/q/);
+    assert.match(secondProjectText, /1 个文件已变更/);
+    assert.match(secondProjectText, /lib\/b\.ts/);
+    assert.match(panelText, /该目录不是 Git 仓库/, 'empty non-Git projects keep their current state without a disclosure');
     assert.match(panelText, /文件变更/, '本地化标题');
     assert.match(panelText, /src\/a\.js/, '真实修改文件路径可见');
     assert.match(panelText, /\+5/, '真实 +5 行数可见');

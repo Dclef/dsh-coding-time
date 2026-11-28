@@ -154,12 +154,16 @@ async function boot({ humanTracking = { enabled: false }, preWriteHeartbeats = [
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dct-summary-'));
     const cwdA = path.join(directory, 'projA');
     const cwdB = path.join(directory, 'projB');
-    await fs.mkdir(path.join(cwdA, 'src'), { recursive: true });
-    await fs.mkdir(path.join(cwdB, 'src'), { recursive: true });
+    const cwdC = path.join(directory, 'projC');
+    const cwdD = path.join(directory, 'projD');
+    for (const cwd of [cwdA, cwdB, cwdC, cwdD]) await fs.mkdir(path.join(cwd, 'src'), { recursive: true });
     const fileA = path.join(cwdA, 'src', 'a.js');
     const fileB = path.join(cwdB, 'src', 'b.js');
-    await fs.writeFile(fileA, '// a\n', 'utf8');
-    await fs.writeFile(fileB, '// b\n', 'utf8');
+    const fileC = path.join(cwdC, 'src', 'c.js');
+    const fileD = path.join(cwdD, 'src', 'd.js');
+    for (const [file, name] of [[fileA, 'a'], [fileB, 'b'], [fileC, 'c'], [fileD, 'd']]) {
+        await fs.writeFile(file, '// ' + name + '\n', 'utf8');
+    }
 
     // 预写真实 editor 心跳（在 apply 前），由 init 末尾的立即 pollEditor 消费。
     for (const event of preWriteHeartbeats) {
@@ -173,7 +177,7 @@ async function boot({ humanTracking = { enabled: false }, preWriteHeartbeats = [
     const services = {
         sessions: { get: id => ({ id }) },
         workingDirectory: {
-            get: (session) => (session.id === 'sB' ? cwdB : cwdA),
+            get: (session) => session.id === 'sB' ? cwdB : session.id === 'sC' ? cwdC : session.id === 'sD' ? cwdD : cwdA,
         },
         settings: { describe: () => [] },
         connection: { requestRejection: () => undefined }, // fail-closed 门卫：放行
@@ -208,7 +212,7 @@ async function boot({ humanTracking = { enabled: false }, preWriteHeartbeats = [
         await fs.rm(directory, { recursive: true, force: true });
     };
 
-    return { directory, cwdA, cwdB, fileA, fileB, ctx, webServer, setTime, teardown };
+    return { directory, cwdA, cwdB, cwdC, cwdD, fileA, fileB, fileC, fileD, ctx, webServer, setTime, teardown };
 }
 
 /** 从 projects 里按 cwd 找一行（cwd 必须是真实绝对路径，不是 label）。 */
@@ -240,6 +244,65 @@ function assertTopLevelShape(summary) {
         assert.ok(Object.hasOwn(summary.totals, key), `totals 缺字段 ${key}`);
     }
 }
+
+test('E2E: compact today summary matches full totals and returns the same top three', async () => {
+    const boot1 = await boot();
+    try {
+        const { ctx, webServer, setTime, cwdC } = boot1;
+        const projects = [
+            ['sA', boot1.fileA, 1],
+            ['sB', boot1.fileB, 2],
+            ['sC', boot1.fileC, 3],
+            ['sD', boot1.fileD, 4],
+        ];
+        let at = DAY_WED;
+        for (const [sessionId, file, seconds] of projects) {
+            setTime(at);
+            await ctx.emit('tools/result', toolResult(sessionId, 'compact-' + sessionId + '-start', file), toolOutcome({ lines: { added: 1, deleted: 0 } }));
+            at += seconds * 1000;
+            setTime(at);
+            await ctx.emit('tools/result', toolResult(sessionId, 'compact-' + sessionId + '-end', file), toolOutcome({ lines: { added: 0, deleted: 0 } }));
+            at += 1000;
+        }
+        await ctx.emit('session/flush');
+
+        const full = await callSummary(webServer, 'preset=today');
+        const compact = await callSummary(webServer, 'preset=today&compact=true');
+        assert.equal(compact.humanStatus, full.humanStatus);
+        for (const key of ['aiSeconds', 'humanSeconds', 'totalSeconds']) {
+            assert.equal(compact.totals[key], full.totals[key], key);
+        }
+        assert.equal(compact.totals.projects, full.totals.projects);
+        assert.equal(compact.totals.aiSeconds, 10);
+        assert.equal(compact.projects.length, 3);
+        assert.deepEqual(compact.projects.map(row => row.projectKey), full.projects.slice(0, 3).map(row => row.projectKey));
+        assert.deepEqual(compact.projects.map(row => [row.aiSeconds, row.totalSeconds]),
+            full.projects.slice(0, 3).map(row => [row.aiSeconds, row.totalSeconds]));
+        assert.equal(compact.projects.some(row => row.cwd === cwdC), true);
+        assert.equal(compact.totals.humanSeconds, null, 'unconnected human time remains unknown');
+        for (const key of ['days', 'files', 'recent', 'stats', 'workingTree', 'lineEvidence']) {
+            assert.equal(Object.hasOwn(compact, key), false, 'compact must omit ' + key);
+        }
+
+        const projectQuery = 'preset=today&project=' + encodeURIComponent(cwdC);
+        const filteredFull = await callSummary(webServer, projectQuery);
+        const filteredCompact = await callSummary(webServer, projectQuery + '&compact=true');
+        assert.equal(filteredCompact.totals.aiSeconds, filteredFull.totals.aiSeconds);
+        assert.deepEqual(filteredCompact.projects.map(row => row.projectKey), [filteredFull.projects[0].projectKey]);
+
+        const wideCompactRequest = await callSummary(webServer, 'preset=all&compact=true');
+        assert.ok(Array.isArray(wideCompactRequest.days), 'non-today compact requests retain the full response');
+
+        setTime(at);
+        await ctx.emit('tools/result', toolResult('sA', 'compact-sA-next', boot1.fileA), toolOutcome({ lines: { added: 0, deleted: 0 } }));
+        await ctx.emit('session/flush');
+        const afterAppend = await callSummary(webServer, 'preset=today');
+        assert.ok(afterAppend.stats.records > full.stats.records, 'journal line count refreshes after a shard append');
+    }
+    finally {
+        await boot1.teardown();
+    }
+});
 
 // ── 用例 1：两项目不同行数元数据 + 逐项目准确 + cwd 是真路径 ────────────────
 

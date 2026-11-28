@@ -2,7 +2,7 @@
   "name": "dsh-coding-time",
   "displayName": "dsh-coding-time AI 编码活动时长(以及人类编写时长)（本地）",
   "description": "Local coding-activity timing for DeepSeek Harness: wall-clock active intervals per project (cwd), AI-added/deleted line accounting from real diff metadata, and optional human-edit timing. Everything stays on this machine under ~/.dsh.",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
