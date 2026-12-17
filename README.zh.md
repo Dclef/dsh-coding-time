@@ -51,7 +51,7 @@ Node 内建模块；设置表单使用宿主提供的 `@deepseek-ai/schemastery`
 从 npm 安装：
 
 ```
-npm install dsh-coding-time@0.1.2
+npm install dsh-coding-time@0.2.0
 dsh plugin --profile web add dsh-coding-time
 ```
 
@@ -82,6 +82,12 @@ Harness 实例。详见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 `idleThresholdSeconds` 不得小于 `heartbeatIntervalSeconds`。未知字段、凭据
 字段、非法数值 / 时区、非绝对目录一律报错，而不是静默修正。
+
+## 0.2.0 更新
+
+- 新增「本月」「今年」两个范围预设，后端按配置时区取本地月初、年初到今天的边界。
+- 「今年」图表改为按月汇总每日时长，AI 与人类时长分列显示；该月任一天未接入人类时长就标为未接入，不填 0。
+- 放宽宿主兼容范围：`engines.dsh` 改为 `>=0.2.0-rc.1`。
 
 ## 0.1.2 更新
 

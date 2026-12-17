@@ -27,6 +27,7 @@ import { writeEditorHeartbeat } from '../integrations/local-editor.js';
 /** 固定「现在」锚点（UTC，便于断言本地日键）。 */
 const NOW = Date.parse('2026-06-17T10:00:00Z');
 /** 三个不同日：周一/周二属于 week 但不属于 today；周三既是 today 也在 week 内。 */
+const DAY_MAY = Date.parse('2026-05-31T10:00:00Z');
 const DAY_MON = Date.parse('2026-06-15T10:00:00Z');
 const DAY_TUE = Date.parse('2026-06-16T10:00:00Z');
 const DAY_WED = NOW;
@@ -420,7 +421,7 @@ test('E2E: 同项目 AI 与 human 重叠，human 不算进 ai、wall union 不�
 
 // ── 用例 3：today / week 不同日记录各自准确 ───────────────────────────────
 
-test('E2E: today 与 week 按真实记录日分别归属，不串日', async () => {
+test('E2E: today / week / month / year 按真实记录日与本地边界归属', async () => {
     const boot1 = await boot();
     try {
         const { ctx, webServer, setTime, cwdA, fileA } = boot1;
@@ -430,7 +431,8 @@ test('E2E: today 与 week 按真实记录日分别归属，不串日', async () 
             setTime(at + 5_000);
             await ctx.emit('tools/result', toolResult('sA', call2, fileA), toolOutcome({ lines: { added: 0, deleted: 0 } }));
         };
-        // 周一 +1/-1，周二 +2/-2，周三(today) +3/-3。
+        // 上月 +4/-4；本月周一/周二/周三分别 +1/-1、+2/-2、+3/-3。
+        await emitPair(DAY_MAY, 'c-may1', 'c-may2', { lines: { added: 4, deleted: 4 } });
         await emitPair(DAY_MON, 'c-mon1', 'c-mon2', { lines: { added: 1, deleted: 1 } });
         await emitPair(DAY_TUE, 'c-tue1', 'c-tue2', { lines: { added: 2, deleted: 2 } });
         await emitPair(DAY_WED, 'c-wed1', 'c-wed2', { lines: { added: 3, deleted: 3 } });
@@ -438,8 +440,9 @@ test('E2E: today 与 week 按真实记录日分别归属，不串日', async () 
 
         const today = await callSummary(webServer, 'preset=today');
         const week = await callSummary(webServer, 'preset=week');
-        assertTopLevelShape(today);
-        assertTopLevelShape(week);
+        const month = await callSummary(webServer, 'preset=month');
+        const year = await callSummary(webServer, 'preset=year');
+        for (const result of [today, week, month, year]) assertTopLevelShape(result);
 
         // today 只含周三：行数 3/3，天数 1。
         assert.equal(today.totals.aiAddedLines, 3);
@@ -464,6 +467,16 @@ test('E2E: today 与 week 按真实记录日分别归属，不串日', async () 
         // 每日 aiSeconds 只算该日 AI 来源（精确 5s/天），不含跨日串入、不含 human。
         for (const day of week.days) assert.equal(day.aiSeconds, 5, `${day.date} aiSeconds 应精确为 5`);
         for (const day of week.days) assert.equal(day.humanSeconds, null, `${day.date} 未接入人工时 humanSeconds 必须是 null`);
+
+        // 本月排除 5 月 31 日；年初至今包含该记录。
+        assert.equal(month.totals.aiAddedLines, 6);
+        assert.equal(month.totals.aiDeletedLines, 6);
+        assert.deepEqual(month.days.map(day => day.date), ['2026-06-15', '2026-06-16', '2026-06-17']);
+        assert.equal(year.totals.aiAddedLines, 10);
+        assert.equal(year.totals.aiDeletedLines, 10);
+        assert.deepEqual(year.days.map(day => day.date), ['2026-05-31', '2026-06-15', '2026-06-16', '2026-06-17']);
+        assert.equal(year.range.fromLocal, '2026-01-01');
+        assert.equal(year.range.toLocal, '2026-06-17');
     }
     finally {
         await boot1.teardown();

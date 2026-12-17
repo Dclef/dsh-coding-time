@@ -59,7 +59,7 @@ collected" or "not connected"), never as a fabricated `0`.
 From npm:
 
 ```
-npm install dsh-coding-time@0.1.2
+npm install dsh-coding-time@0.2.0
 dsh plugin --profile web add dsh-coding-time
 ```
 
@@ -91,6 +91,12 @@ See [docs/INSTALL.md](docs/INSTALL.md) for details.
 `idleThresholdSeconds` must be at least `heartbeatIntervalSeconds`. Unknown
 fields, credential fields, invalid numbers, invalid timezones and non-absolute
 directories are rejected rather than silently clamped.
+
+## What's new in 0.2.0
+
+- Adds "This month" and "This year" range presets; the backend resolves the month or year start up to today in the configured timezone.
+- Groups the "This year" chart by month with separate AI and human bars; a month with any day lacking human time stays "not connected" instead of a fabricated `0`.
+- Widens the supported Harness range to `dsh >= 0.2.0-rc.1`.
 
 ## What's new in 0.1.2
 

@@ -370,6 +370,21 @@ test('resolveRange 的 week 真的按 weekStartsOn 计算（周日 vs 周一）'
     assert.equal(sunday.weekStartsOn, 0);
 });
 
+test('本月和今年按配置时区取本地月初、年初和结束边界', () => {
+    // UTC 已是 3/9，但纽约仍是 3/8（夏令时切换当天）。
+    const now = Date.parse('2026-03-09T03:00:00Z');
+    for (const [preset, date] of [['month', '2026-03-01'], ['year', '2026-01-01']]) {
+        const range = resolveRange({ preset }, 'America/New_York', now);
+        assert.equal(range.fromLocal, date);
+        assert.equal(range.from, date + 'T05:00:00.000Z');
+        assert.equal(range.toLocal, '2026-03-08');
+        assert.equal(range.to, '2026-03-09T04:00:00.000Z');
+    }
+    const newYear = resolveRange({ preset: 'year' }, 'Asia/Shanghai', Date.parse('2025-12-31T16:00:00Z'));
+    assert.equal(newYear.fromLocal, '2026-01-01');
+    assert.equal(newYear.from, '2025-12-31T16:00:00.000Z');
+});
+
 test('当周起始日就是今天时 fromLocal 不动', () => {
     // 2026-11-02 是周一，周一开头 → 起始就是当天。
     const mondayNowMs = Date.parse('2026-11-02T02:00:00.000Z');

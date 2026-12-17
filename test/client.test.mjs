@@ -545,6 +545,69 @@ test('summary 用 URLSearchParams 编码、同源、今日/本周切换会重新
     assert.equal(anchors[0].clicked, 1);
 });
 
+test('本月和今年切换重新查询，CSV 导出沿用选中的范围', async () => {
+    hostState.fetch = defaultFetch();
+    hostState.document = makeDocument();
+    const plugin = mountPlugin();
+    const Section = plugin.seats.find(seat => seat.name === 'settings.section').component;
+    let tree = await settle(plugin.runtime, Section, {});
+    for (const [label, preset] of [['本月', 'month'], ['今年', 'year']]) {
+        const button = findOne(tree, byAriaLabel(label));
+        assert.ok(button !== null, label + ": 按钮必须显示");
+        button.props.onClick();
+        tree = await settle(plugin.runtime, Section, {});
+    }
+    const urls = hostState.fetch.calls.filter(call => call.url.includes('/summary')).map(call => call.url);
+    assert.ok(urls.includes('/plugins/dsh-coding-time/api/summary?preset=month'), urls.join(', '));
+    assert.ok(urls.includes('/plugins/dsh-coding-time/api/summary?preset=year'), urls.join(', '));
+    findOne(tree, byAriaLabel('导出 CSV')).props.onClick();
+    const anchor = hostState.document.anchors[0];
+    assert.equal(anchor.href, '/plugins/dsh-coding-time/api/export?format=csv&preset=year');
+    assert.equal(anchor.attributes.download, 'dsh-coding-time-year.csv');
+});
+
+test('按年图表按真实日期汇总每月时长，并保留完整 12 个月刻度', async () => {
+    const annualDays = [
+        { date: '2026-01-01', aiSeconds: 10, humanSeconds: 2 },
+        { date: '2026-01-31', aiSeconds: 20, humanSeconds: 4 },
+        { date: '2026-02-01', aiSeconds: 5, humanSeconds: 4 },
+    ];
+    hostState.fetch = defaultFetch({summary:summaryBody({
+        range: { preset: 'year', fromLocal: '2026-01-01', toLocal: '2026-12-31' },
+        humanStatus: 'connected',
+        totals: {...summaryBody().totals, aiSeconds: 35, humanSeconds: 10, totalSeconds: 45},
+        days: annualDays,
+    })});
+    const plugin = mountPlugin();
+    const Section = plugin.seats.find(seat => seat.name === 'settings.section').component;
+    const tree = await settle(plugin.runtime, Section, {});
+    const chart = findOne(tree, node => node.props?.['data-role'] === 'days');
+    assert.ok(chart !== null);
+    assert.match(textOf(chart).join(' '), /按月/);
+    const months = findAll(chart, node => node.props?.['data-role'] === 'month-cell');
+    assert.deepEqual(months.map(month => month.props['data-date']), ['2026-01', '2026-02']);
+    assert.match(months[0].props.title, /AI 时长 30 秒/);
+    assert.match(months[0].props.title, /人类时长 6 秒/);
+    assert.match(months[1].props.title, /AI 时长 5 秒/);
+    assert.match(months[1].props.title, /人类时长 4 秒/);
+    assert.equal(findAll(chart, node => node.type === 'div' && node.props?.title?.includes('未采集')).length, 10);
+    assert.equal(findAll(chart, node => node.props?.['data-role'] === 'day-cell').length, 0);
+});
+
+test('年度视图遇到未知人类时长不合并成误导性的部分总数', async () => {
+    hostState.fetch = defaultFetch({summary:summaryBody({
+        range: { preset: 'year', fromLocal: '2026-01-01', toLocal: '2026-12-31' },
+        days: [{date:'2026-01-01',aiSeconds:5,humanSeconds:2},{date:'2026-01-02',aiSeconds:5,humanSeconds:null}],
+    })});
+    const plugin = mountPlugin();
+    const Section = plugin.seats.find(seat => seat.name === 'settings.section').component;
+    const tree = await settle(plugin.runtime, Section, {});
+    const chart = findOne(tree, node => node.props?.['data-role'] === 'days');
+    const january = findOne(chart, node => node.props?.['data-role'] === 'month-cell' && node.props['data-date'] === '2026-01');
+    assert.ok(january !== null);
+    assert.doesNotMatch(january.props.title, /人类时长 2 秒/, '存在未知天数时不能报告一个貌似完整的月合计');
+});
+
 test('null 语义：人类时长未接入、AI 行数未采集都不会渲染成 0，合计不前端相加', async () => {
     hostState.fetch = defaultFetch({
         summary: summaryBody({

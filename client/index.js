@@ -53,7 +53,7 @@
             const BUNDLE_KEY = 'dsh-coding-time';
             /** 同源 API 前缀（由宿主半边挂载）。 */
             const API_BASE = '/plugins/dsh-coding-time/api';
-            const PRESETS = ['today', 'week'];
+            const PRESETS = ['today', 'week', 'month', 'year'];
 
             /**
              * 与 `lib/config.js` 的 LIMITS 对齐的前端提示范围。
@@ -337,6 +337,8 @@
                     subtitle: '数据只写在本机；宿主没采集到的字段显示为空缺，不填 0。',
                     'preset.today': '今日',
                     'preset.week': '本周',
+                    'preset.month': '本月',
+                    'preset.year': '今年',
                     refresh: '刷新',
                     refreshing: '刷新中…',
                     export: '导出 CSV',
@@ -379,6 +381,9 @@
                     'section.days': '按日',
                     'days.hint': '柱高是本日 AI 时长；人类时长用中性灰细柱单列，重叠不叠加。',
                     'days.empty': '该范围没有按日数据。',
+                    'section.months': '按月',
+                    'months.hint': '按月汇总每日时长，AI 与人类时长分列显示。',
+                    'months.empty': '该范围没有按月数据。',
                     'days.missing': '未采集',
                     'days.aiLegend': 'AI 时长',
                     'days.humanLegend': '人类时长',
@@ -507,6 +512,8 @@
                     subtitle: 'Data stays on this machine. Fields the Host did not collect show as missing, never as 0.',
                     'preset.today': 'Today',
                     'preset.week': 'This week',
+                    'preset.month': 'This month',
+                    'preset.year': 'This year',
                     refresh: 'Refresh',
                     refreshing: 'Refreshing…',
                     export: 'Export CSV',
@@ -549,6 +556,9 @@
                     'section.days': 'By day',
                     'days.hint': 'Bar height is that day’s AI time; human time is a separate neutral bar, never stacked.',
                     'days.empty': 'No per-day data in this range.',
+                    'section.months': 'By month',
+                    'months.hint': 'Daily time grouped by month, with separate bars for AI and human time.',
+                    'months.empty': 'No per-month data in this range.',
                     'days.missing': 'Not collected',
                     'days.aiLegend': 'AI time',
                     'days.humanLegend': 'Human time',
@@ -905,11 +915,14 @@
                 const start = Date.parse(from + 'T00:00:00Z');
                 const end = Date.parse(to + 'T00:00:00Z');
                 if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
-                const days = [];
-                for (let ms = start; ms <= end && days.length < 92; ms += 86_400_000) {
-                    days.push(new Date(ms).toISOString().slice(0, 10));
+                const monthly = range.preset === 'year';
+                const dates = [];
+                for (const cursor = new Date(start); cursor.getTime() <= end && dates.length < (monthly ? 12 : 92);) {
+                    dates.push(cursor.toISOString().slice(0, monthly ? 7 : 10));
+                    if (monthly) cursor.setUTCMonth(cursor.getUTCMonth() + 1, 1);
+                    else cursor.setUTCDate(cursor.getUTCDate() + 1);
                 }
-                return days;
+                return dates;
             }
 
             /**
@@ -1479,15 +1492,30 @@
             function DaySection(props = {}) {
                 const { summary, lang, tr } = props;
                 const days = summary.days;
-                const axis = dateAxisOf(summary.range);
-                const dates = axis.length > 0 ? axis : days.map(day => day.date).filter(date => date !== '');
-                const head = h(SectionHead, { title: tr('section.days'), hint: tr('days.hint') });
+                const monthly = summary.range?.preset === 'year';
+                const chartTitle = tr(monthly ? 'section.months' : 'section.days');
+                const head = h(SectionHead, { title: chartTitle, hint: tr(monthly ? 'months.hint' : 'days.hint') });
                 if (days.length === 0) {
                     // 服务端没有按日行就是没有；不按 range 硬造一排空柱冒充"采集过"。
-                    return h('section', { style: S.section, 'data-role': 'days' }, head, h(EmptyState, { title: tr('days.empty') }));
+                    return h('section', { style: S.section, 'data-role': 'days' }, head, h(EmptyState, { title: tr(monthly ? 'months.empty' : 'days.empty') }));
                 }
                 const byDate = new Map();
-                for (const day of days) byDate.set(day.date, day);
+                for (const day of days) {
+                    if (day.date === '') continue;
+                    if (!monthly) {
+                        byDate.set(day.date, day);
+                        continue;
+                    }
+                    const key = day.date.slice(0, 7);
+                    const month = byDate.get(key) ?? { aiSeconds: null, humanSeconds: null, humanUnknown: false };
+                    for (const field of ['aiSeconds', 'humanSeconds']) {
+                        if (field === 'humanSeconds' && day[field] === null) month.humanUnknown = true;
+                        else if (isFiniteNumber(day[field])) month[field] = (month[field] ?? 0) + day[field];
+                    }
+                    byDate.set(key, month);
+                }
+                const axis = dateAxisOf(summary.range);
+                const dates = axis.length > 0 ? axis : [...byDate.keys()];
                 const aiValues = [];
                 const humanValues = [];
                 for (const date of dates) {
@@ -1499,29 +1527,30 @@
                 const maxAi = aiValues.length > 0 ? Math.max(1, ...aiValues) : 1;
                 const maxHuman = humanValues.length > 0 ? Math.max(1, ...humanValues) : 1;
                 const dense = dates.length > 14;
+                const colStyle = dense ? cx(S.dayCol, { minWidth: '12px' }) : S.dayCol;
                 const barHeight = (value, max) => (value > 0 ? Math.max(2, Math.round((value / max) * 128)) + 'px' : '0px');
 
                 return h('section', { style: S.section, 'data-role': 'days' },
                     head,
-                    h('div', { style: S.dayWrap, role: 'img', 'aria-label': tr('section.days') },
-                        dates.map(date => {
+                    h('div', { style: dense ? cx(S.dayWrap, { gap: '4px', overflowX: 'auto' }) : S.dayWrap, role: 'img', 'aria-label': chartTitle },
+                        dates.map((date, index) => {
                             const day = byDate.get(date);
-                            const short = date.length >= 5 ? date.slice(5) : date;
-                            const weekday = weekdayOf(date, tr);
-                            const label = dense || weekday === null ? short : weekday + ' ' + short;
-                            const showTick = !dense || dates.indexOf(date) % 7 === 0 || date === dates[dates.length - 1];
+                            const short = date.slice(5) || date;
+                            const weekday = monthly || dense ? null : weekdayOf(date, tr);
+                            const label = weekday === null ? short : weekday + ' ' + short;
+                            const showTick = !dense || index % 7 === 0 || index === dates.length - 1;
                             if (day === undefined) {
-                                return h('div', { key: date, style: S.dayCol, title: date + ' · ' + tr('days.missing') },
+                                return h('div', { key: date, style: colStyle, title: date + ' · ' + tr('days.missing') },
                                     h('div', { style: cx(S.dayPair, { alignItems: 'flex-end' }) },
                                         h('span', { style: S.dotMissing }, '·')),
                                     h('div', { style: S.dayTick }, showTick ? label : ''));
                             }
                             const ai = isFiniteNumber(day.aiSeconds) ? day.aiSeconds : null;
-                            const human = isFiniteNumber(day.humanSeconds) ? day.humanSeconds : null;
+                            const human = isFiniteNumber(day.humanSeconds) && day.humanUnknown !== true ? day.humanSeconds : null;
                             const title = date
                                 + ' · ' + tr('days.aiLegend') + ' ' + (formatDuration(ai, lang) ?? tr('notCollected'))
                                 + ' · ' + tr('days.humanLegend') + ' ' + (formatDuration(human, lang) ?? tr('human.short.not_connected'));
-                            return h('div', { key: date, style: S.dayCol, title, 'data-role': 'day-cell', 'data-date': date },
+                            return h('div', { key: date, style: colStyle, title, 'data-role': monthly ? 'month-cell' : 'day-cell', 'data-date': date },
                                 h('div', { style: S.dayPair },
                                     h('div', { style: cx(S.dayBarAi, { height: ai === null ? '0' : barHeight(ai, maxAi) }) }),
                                     human !== null && human > 0

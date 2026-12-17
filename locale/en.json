@@ -38,6 +38,8 @@
     "title": "Coding time",
     "today": "Today",
     "week": "This week",
+    "month": "This month",
+    "year": "This year",
     "total": "Active time",
     "ai": "AI activity",
     "human": "Human activity",
