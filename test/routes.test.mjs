@@ -112,6 +112,47 @@ test('authorize fail-closed：connection 缺失/无方法/抛错/未知返回值
     assert.equal(authorize({ get: () => ({ requestRejection: () => undefined }) }, {}).allowed, false);
 });
 
+test('authorize：新宿主用准入 Peer 放行，且不覆盖旧 requestRejection 拒绝', () => {
+    const modern = { get: () => ({}) };
+    assert.deepEqual(authorize(modern, { headers: {} }, { id: 'peer' }), {
+        allowed: true, status: 200, code: 'ok',
+    });
+    assert.equal(authorize(modern, { headers: {} }).code, 'connection_unsupported');
+    const missing = { get: () => undefined };
+    assert.equal(authorize(missing, { headers: {} }, { id: 'peer' }).allowed, true);
+    assert.equal(authorize(missing, { headers: {} }).code, 'connection_unavailable');
+    const broken = { get: () => { throw new Error('boom'); } };
+    assert.equal(authorize(broken, { headers: {} }, { id: 'peer' }).allowed, true);
+    assert.equal(authorize(broken, { headers: {} }).allowed, false);
+    const deny = { get: () => ({ requestRejection: () => 401 }) };
+    assert.equal(authorize(deny, { headers: {} }, { id: 'peer' }).code, 'unauthorized');
+    assert.equal(authorize(modern, { headers: {} }, 'peer').allowed, false);
+});
+
+test('新宿主：无 requestRejection 时注册 auth=required，Peer 放行、无 Peer 拒绝', async () => {
+    const server = {
+        specs: [],
+        routes: new Map(),
+        register(route) {
+            this.specs.push(route);
+            this.routes.set(route.path, route.handler);
+            return () => this.routes.delete(route.path);
+        },
+    };
+    mountRoutes(makeContext({ webServer: server, connection: {} }), {
+        summarize: async () => ({ ok: true }),
+    });
+    const spec = server.specs.find(item => item.path.endsWith('/summary'));
+    assert.equal(spec.auth, 'required');
+    const admitted = makeResponse();
+    await spec.handler(makeRequest(), admitted, { id: 'peer' });
+    assert.equal(admitted.status, 200);
+    const denied = makeResponse();
+    await spec.handler(makeRequest(), denied);
+    assert.equal(denied.status, 401);
+    assert.equal(denied.json().error.code, 'connection_unsupported');
+});
+
 test('未认证请求命中任一路由都不会执行 handler', async () => {
     const server = makeServer();
     let summarizeCalls = 0;

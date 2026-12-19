@@ -59,7 +59,7 @@ collected" or "not connected"), never as a fabricated `0`.
 From npm:
 
 ```
-npm install dsh-coding-time@0.2.0
+npm install dsh-coding-time@0.2.1
 dsh plugin --profile web add dsh-coding-time
 ```
 
@@ -92,6 +92,13 @@ See [docs/INSTALL.md](docs/INSTALL.md) for details.
 fields, credential fields, invalid numbers, invalid timezones and non-absolute
 directories are rejected rather than silently clamped.
 
+## What's new in 0.2.1
+
+- Fixes daily/monthly charts double-counting overlapping AI intervals; per-day durations now use the same interval-union semantics as the totals.
+- Fixes date parsing zeroing every component equal to `24`: the 24th of a month is no longer written as `YYYY-MM-00`, and minutes/seconds 24 are left intact.
+- Fixes under-counting while long tools such as `cursor_code` run: real tool start/end times are recorded, so periods with no assistant stream frames are counted as continuous work even beyond the idle threshold.
+- Adapts to newer Harness hosts: reads the Cordis root via its root symbol; registers routes with `auth: 'required'` and accepts host-admitted Peers while keeping the legacy `requestRejection` gate.
+
 ## What's new in 0.2.0
 
 - Adds "This month" and "This year" range presets; the backend resolves the month or year start up to today in the configured timezone.
@@ -103,11 +110,6 @@ directories are rejected rather than silently clamped.
 - Uses compact, date-bounded summaries for header and bundle views, skipping full Git working-tree scans and full-only aggregation in those views.
 - Counts JSONL records with asynchronous streaming and reuses counts for unchanged journal shards, reducing blocking reads and temporary memory.
 - Makes the dashboard time-first and the per-project file-change tables collapsible; collected data and unknown-value semantics remain unchanged.
-
-## What's new in 0.1.1
-
-- Reuses cached `Intl.NumberFormat` and `Intl.DateTimeFormat` instances in the dashboard.
-- Keeps cache entries separate by locale and timezone, preserves invalid-input fallbacks, and caps each cache at 32 entries.
 
 ## Development
 

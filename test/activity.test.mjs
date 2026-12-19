@@ -11,8 +11,10 @@ import {
     ACTIVITY_LIMITS,
     ActivityTracker,
     dayBoundsOf,
+    dayKeyOf,
     intervalUnion,
     isExcludedPath,
+    localPartsOf,
     projectKeyOf,
     recordsToCsv,
     splitByLocalDay,
@@ -464,6 +466,73 @@ test('跨午夜切分不丢时间、DST 日边界按本地日（America/New_York
         startMs: spring.startMs + 9 * HOUR, endMs: spring.startMs + 10 * HOUR,
     }], { timezone: 'America/New_York' });
     assert.equal(inside.byDay[0].day, '2026-03-08');
+});
+
+test('回归：24 日/24 分/24 秒不被归零，跨入 24 日按真实本地日切分', () => {
+    const tz = 'Asia/Shanghai';
+    // 上海 2026-11-24 00:24:24 = UTC 2026-11-23 16:24:24
+    const local = Date.UTC(2026, 10, 23, 16, 24, 24);
+    assert.deepEqual(localPartsOf(local, tz), { year: 2026, month: 11, day: 24, hour: 0, minute: 24, second: 24 });
+    assert.equal(dayKeyOf(local, tz), '2026-11-24');
+    const bounds = dayBoundsOf('2026-11-24', tz);
+    assert.equal(bounds.startMs, Date.UTC(2026, 10, 23, 16), '24 日本地零点应为 23 日 16:00Z');
+    assert.equal(bounds.endMs - bounds.startMs, 24 * HOUR);
+
+    // 23 日 23:50 → 24 日 00:10（本地）：两边各 10 分钟，不能缩成 1ms 的假「00 日」。
+    const startMs = Date.UTC(2026, 10, 23, 15, 50);
+    const endMs = Date.UTC(2026, 10, 23, 16, 10);
+    const pieces = splitByLocalDay(startMs, endMs, tz);
+    assert.deepEqual(pieces.map(piece => piece.day), ['2026-11-23', '2026-11-24']);
+    assert.deepEqual(pieces.map(piece => piece.endMs - piece.startMs), [10 * MIN, 10 * MIN]);
+
+    const stats = summarize([{
+        id: 'into-24', kind: 'interval', revision: 1, projectKey: 'p', source: 'ai',
+        startMs, endMs,
+    }], { timezone: tz });
+    assert.deepEqual(stats.byDay.map(row => [row.day, row.durationMs]), [
+        ['2026-11-23', 10 * MIN],
+        ['2026-11-24', 10 * MIN],
+    ]);
+    assert.equal(stats.wallUnionMs, 20 * MIN);
+});
+
+test('回归：长工具 continuousFrom 跨过 idle 仍连续计时，普通静默仍断开', () => {
+    const tracker = makeTracker();
+    const obs = (id, at, extra = {}) => ({ id, cwd: 'E:/proj-a', source: 'ai', kind: 'agent', sessionId: 's1', runId: 'r1', at, ...extra });
+
+    // 助手先输出一帧，工具在 +1s 开始，运行 10 分钟无任何助手流帧，随后结束。
+    tracker.observe(obs('frame-1', T0));
+    tracker.observe(obs('tool-start', T0 + 1_000, { continuousFrom: T0 + 1_000 }));
+    tracker.observe(obs('tool-end', T0 + 601_000, { continuousFrom: T0 + 1_000 }));
+    const snap = tracker.snapshot();
+    assert.equal(snap.records.length, 1, '长工具不能被 idle 切成两段');
+    assert.equal(snap.records[0].startMs, T0);
+    assert.equal(snap.records[0].endMs, T0 + 601_000);
+    assert.equal(snap.durationMs ?? snap.projects[0].durationMs, 601_000);
+
+    // 没有任何既有 open 记录时，显式连续区间也必须从 continuousFrom 起算。
+    const fresh = makeTracker();
+    fresh.observe(obs('solo-tool-end', T0 + 600_000, { continuousFrom: T0 }));
+    const solo = fresh.snapshot().records;
+    assert.equal(solo.length, 1);
+    assert.equal(solo[0].startMs, T0);
+    assert.equal(solo[0].durationMs, 600_000, '工具开始前没有任何帧也不能只算 0 秒');
+
+    // 兜底：工具结束先以普通观测开了新段（如 tools/result 先到），连续的 end 观测仍把起点接回 true start。
+    const late = makeTracker();
+    late.observe(obs('late-frame', T0));
+    late.observe(obs('late-tool-start', T0 + 1_000));
+    late.observe(obs('late-result', T0 + 601_000));
+    late.observe(obs('late-end', T0 + 601_000, { continuousFrom: T0 + 1_000 }));
+    const lateSnap = late.snapshot();
+    const covered = lateSnap.records.filter(r => r.kind === 'interval').reduce((sum, r) => sum + Math.max(0, r.endMs - r.startMs), 0);
+    assert.equal(covered, 601_000, '被结果观测截断的区间必须补回工具真实起点');
+
+    // 没有 continuousFrom 的长静默，仍按原规则断开且不赠送时间。
+    const idle = makeTracker();
+    idle.observe(obs('idle-frame-1', T0));
+    idle.observe(obs('idle-frame-2', T0 + 601_000));
+    assert.equal(idle.snapshot().projects[0].durationMs, 0, '普通长间隔不得被当作连续工作');
 });
 
 test('排除规则只接受相对模式，命中目录/文件名/glob', () => {

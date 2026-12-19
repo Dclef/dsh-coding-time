@@ -60,7 +60,13 @@ npm pack --dry-run                         # 离线核对 tarball 内容
 `/summary` HTTP 路由，不 mock `summarize`；以及本地编辑器协议用例
 （`test/editor-inbox.test.mjs`）。
 
-**最终验证记录 2026-12-17（v0.2.0 发版）：** `npm run check` →
+**最终验证记录 2026-12-20（v0.2.1 发版）：** `npm run check` →
+`check ok: 10 files`；`npm test` → **234 用例 / 233 通过 / 0 失败 / 1 skip**。
+本版本修复按日统计重复计入重叠 AI 区间、日期解析误把 `24` 归零，以及 `cursor_code`
+等长工具执行期间无助手流帧导致的少算；同时适配新版宿主的 Cordis 根上下文与
+`auth: 'required'` 路由准入。唯一 skip 是 Windows 上的 POSIX 权限用例。
+
+**历史验证记录 2026-12-17（v0.2.0 发版）：** `npm run check` →
 `check ok: 10 files`；`npm test` → **227 用例 / 226 通过 / 0 失败 / 1 skip**。
 本版本新增「本月 / 今年」范围预设与今年按月聚合，并把 `engines.dsh` 放宽到
 `>=0.2.0-rc.1`；未改变计时与缺失值口径。唯一 skip 是 Windows 上的 POSIX 权限用例。
@@ -89,12 +95,12 @@ GUI 需认证（401）；此后已安装到本机 `desktop` profile，后端与�
 `README.zh.md`、`LICENSE` 打进 tarball（以你的版本实际执行结果为准，
 `package.json` 的 `files` 数组已列这些条目）。`test/` 仅用于开发，不在发布包内。
 
-已发布版本也可直接从 npm 或 GitHub Release 安装（v0.2.0 对应
-`dsh-coding-time-0.2.0.tgz`）：
+已发布版本也可直接从 npm 或 GitHub Release 安装（v0.2.1 对应
+`dsh-coding-time-0.2.1.tgz`）：
 
 ```
-npm install dsh-coding-time@0.2.0
-dsh plugin --profile web add 'https://github.com/Dclef/dsh-coding-time/releases/download/v0.2.0/dsh-coding-time-0.2.0.tgz'
+npm install dsh-coding-time@0.2.1
+dsh plugin --profile web add 'https://github.com/Dclef/dsh-coding-time/releases/download/v0.2.1/dsh-coding-time-0.2.1.tgz'
 ```
 
 ## 4. 本地编辑器接入协议（供宿主 / 编辑器集成方）

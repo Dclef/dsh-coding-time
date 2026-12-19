@@ -494,6 +494,45 @@ test('卸载后根 scope listener 全部释放，不留泄漏', async () => {
     }
 });
 
+test('新版 Cordis 用 root symbol 订阅，读 ctx.root 抛错也不阻断激活', async () => {
+    const module = await import('../lib/index.js');
+    const z = await loadRealSchema();
+    if (z !== null) module.useSchemaProvider(z);
+    const directory = await tempDir();
+    try {
+        const rootEvents = [];
+        const root = {
+            logger: { info: () => {}, warn: () => {}, error: () => {} },
+            get: () => undefined,
+            effect: () => () => {},
+            on(eventName, handler) {
+                rootEvents.push({ eventName, handler });
+                return () => {
+                    const index = rootEvents.findIndex(item => item.handler === handler);
+                    if (index >= 0) rootEvents.splice(index, 1);
+                };
+            },
+            inject: () => {},
+        };
+        const ctx = makeContext({ services: {} });
+        Object.defineProperty(ctx, 'root', {
+            configurable: true,
+            get() {
+                throw new Error('cannot get property "root" without inject');
+            },
+        });
+        ctx[Symbol.for('cordis.root')] = root;
+        await module.apply(ctx, { storageDirectory: directory, profile: 'symbol-root' });
+        assert.ok(rootEvents.length > 0, '应挂到 symbol 根 scope');
+        ctx.disposeAll();
+        assert.equal(rootEvents.length, 0, '卸载后 symbol 根 listener 必须清零');
+    }
+    finally {
+        await disposeTracked();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test('volatile 投射：live 字段带 volatile，cold 字段不带', async () => {
     const z = await loadRealSchema();
     if (z === null) return;

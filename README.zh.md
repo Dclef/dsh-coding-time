@@ -51,7 +51,7 @@ Node 内建模块；设置表单使用宿主提供的 `@deepseek-ai/schemastery`
 从 npm 安装：
 
 ```
-npm install dsh-coding-time@0.2.0
+npm install dsh-coding-time@0.2.1
 dsh plugin --profile web add dsh-coding-time
 ```
 
@@ -83,6 +83,13 @@ Harness 实例。详见 [docs/INSTALL.md](docs/INSTALL.md)。
 `idleThresholdSeconds` 不得小于 `heartbeatIntervalSeconds`。未知字段、凭据
 字段、非法数值 / 时区、非绝对目录一律报错，而不是静默修正。
 
+## 0.2.1 更新
+
+- 修复按日 / 按月图表重复计算重叠 AI 区间的问题：按日时长改为与合计相同的区间并集口径。
+- 修复日期解析把 `24` 一律归零的问题：每月 24 日不再被写成 `YYYY-MM-00`，第 24 分、第 24 秒也不再被改写。
+- 修复调用 `cursor_code` 等长工具时少算时长的问题：记录工具执行的真实起止，工具运行期间即使没有助手流帧、间隔超过空闲阈值也按连续工作计入。
+- 适配新版宿主：从 Cordis 的 root symbol 读取根上下文；路由以 `auth: 'required'` 注册并接受宿主准入的 Peer，同时保留旧宿主的 `requestRejection` 门卫。
+
 ## 0.2.0 更新
 
 - 新增「本月」「今年」两个范围预设，后端按配置时区取本地月初、年初到今天的边界。
@@ -94,11 +101,6 @@ Harness 实例。详见 [docs/INSTALL.md](docs/INSTALL.md)。
 - 标题栏与插件摘要改用按日期范围的轻量统计，跳过完整 Git 工作区扫描和仅完整看板需要的聚合。
 - JSONL 行数改为异步分块统计；未变化的日志分片复用计数，减少阻塞读取和临时内存。
 - 看板改为以时长和按日活动为先的简洁层级，项目文件变更可独立折叠；不改变采集数据与缺失值语义。
-
-## 0.1.1 更新
-
-- 看板复用缓存的 `Intl.NumberFormat` 与 `Intl.DateTimeFormat`，减少重复构造开销。
-- 缓存按语言与时区隔离，保留非法输入的回退行为，每类最多保留 32 项。
 
 ## 开发
 

@@ -71,6 +71,16 @@ function makeContext(services, webServer) {
             const list = [...(listeners.get(eventName) ?? [])];
             return Promise.all(list.map(handler => Promise.resolve().then(() => handler(...args))));
         },
+        async waterfall(eventName, exec, inner) {
+            const list = [...(listeners.get(eventName) ?? [])];
+            let index = 0;
+            const dispatch = () => {
+                const handler = list[index];
+                index += 1;
+                return handler === undefined ? inner() : handler(exec, dispatch);
+            };
+            return dispatch();
+        },
         disposeAll() {
             for (const dispose of disposers) dispose();
             disposers.length = 0;
@@ -413,6 +423,110 @@ test('E2E: 同项目 AI 与 human 重叠，human 不算进 ai、wall union 不�
         assert.equal(Number(humanRecord.heartbeats), 0, 'pending human 的 heartbeats 必须是 0');
         assert.equal(Number(humanRecord.durationMs), 10_000, 'pending human 必须保留真实 10s 时长');
         assert.equal(String(humanRecord.kind), 'interval', '两点 pending 应投影为 interval（不是零时长 evidence）');
+    }
+    finally {
+        await boot1.teardown();
+    }
+});
+
+// ── 用例 2b：同项目多个 AI 区间重叠，按日/按月图表也不能重复相加 ─────────────
+
+test('E2E: 同项目重叠的 AI 区间，按日时长与合计都取并集', async () => {
+    const boot1 = await boot();
+    try {
+        const { ctx, webServer, setTime, cwdA, fileA } = boot1;
+        // sA 与 sE 同属 cwdA：t0 开 A；t0+2s 的 E 被项目级 gate 压成 pending 段；
+        // t0+10s A 收尾；t0+12s E 续上 pending。真实并集 [t0,t0+12s] = 12s。
+        setTime(DAY_WED);
+        await ctx.emit('tools/result', toolResult('sA', 'overlap-a1', fileA), toolOutcome({ lines: { added: 0, deleted: 0 } }));
+        setTime(DAY_WED + 2_000);
+        await ctx.emit('tools/result', toolResult('sE', 'overlap-e1', fileA), toolOutcome({ lines: { added: 0, deleted: 0 } }));
+        setTime(DAY_WED + 10_000);
+        await ctx.emit('tools/result', toolResult('sA', 'overlap-a2', fileA), toolOutcome({ lines: { added: 0, deleted: 0 } }));
+        setTime(DAY_WED + 12_000);
+        await ctx.emit('tools/result', toolResult('sE', 'overlap-e2', fileA), toolOutcome({ lines: { added: 0, deleted: 0 } }));
+        await ctx.emit('session/flush');
+
+        const today = await callSummary(webServer, 'preset=today');
+        assert.equal(today.totals.aiSeconds, 12, '全局 AI 时长应是并集 12s，不是 10+10=20s');
+        assert.equal(today.totals.totalSeconds, 12);
+        const rowA = projectByCwd(today, cwdA);
+        assert.ok(rowA);
+        assert.equal(rowA.aiSeconds, 12, '项目表 AI 时长取并集');
+        assert.equal(rowA.totalSeconds, 12);
+        assert.equal(today.days.length, 1);
+        assert.equal(today.days[0].date, '2026-06-17');
+        assert.equal(today.days[0].aiSeconds, 12, '按日 AI 时长必须与合计同口径（并集），不得重复计入重叠段');
+        assert.equal(today.days[0].totalSeconds, 12, '按日总时长取并集');
+
+        const all = await callSummary(webServer, 'preset=all');
+        assert.equal(all.days.reduce((sum, day) => sum + day.aiSeconds, 0), all.totals.aiSeconds,
+            '单月内按日求和不应超过真实总时长');
+    }
+    finally {
+        await boot1.teardown();
+    }
+});
+
+// ── 用例 2c：第三方长工具运行期间没有 stream 帧，仍要计入 AI 忙碌时长 ─────────
+
+test('E2E: cursor_code 这类长工具运行期间无流帧也按真实起止计时', async () => {
+    const boot1 = await boot();
+    try {
+        const { ctx, webServer, setTime, fileA } = boot1;
+        setTime(DAY_WED);
+        await ctx.emit('agent/assistant-stream', progressFrame('sA', 'tool-attempt', 1, 0, DAY_WED));
+        // 工具在 +1s 开始；第三方工具名不在内建规则里，结果本身不产文件/行数观测。
+        setTime(DAY_WED + 1_000);
+        const tool = { agent: { id: 'sA' }, name: 'cursor_code', callId: 'cursor-call-1', arguments: { prompt: 'x' } };
+        await ctx.waterfall('tools/execute', tool, async () => {
+            // 模拟 10 分钟没有任何助手流帧（> idle 180s）；期间工具结果先到。
+            setTime(DAY_WED + 10 * 60_000 + 1_000);
+            await ctx.emit('tools/result', tool, toolOutcome({ lines: { added: 0, deleted: 0 } }));
+            return { isError: false, value: { ok: true } };
+        });
+        // 工具结束后紧接一帧助手输出。
+        setTime(DAY_WED + 10 * 60_000 + 31_000);
+        await ctx.emit('agent/assistant-stream', progressFrame('sA', 'tool-attempt', 1, 1, DAY_WED + 10 * 60_000 + 31_000));
+        await ctx.emit('session/flush');
+
+        const today = await callSummary(webServer, 'preset=today');
+        assert.equal(today.totals.aiSeconds, 631, '从首帧到末帧共 631s，长工具期间的 600s 不得丢失');
+        assert.equal(today.totals.totalSeconds, 631);
+        assert.equal(today.days[0].aiSeconds, 631, '按日时长同样覆盖长工具执行期');
+        const records = await readRecords(boot1.directory);
+        const spans = records.filter(record => record.kind === 'interval' && record.sessionId === 'sA');
+        assert.equal(spans.length, 1, '长工具必须接在首帧同一段上，不能因 idle 被切成两段');
+        assert.equal(spans[0].startMs, DAY_WED);
+        assert.equal(spans[0].endMs, DAY_WED + 10 * 60_000 + 31_000);
+        assert.equal(spans[0].durationMs, 631_000);
+
+        // 紧随其后的一个长文件工具：tools/result 的普通观测也必须接在同一段上。
+        setTime(DAY_WED + 11 * 60_000);
+        const readTool = { agent: { id: 'sA' }, name: 'read', callId: 'read-call-1', arguments: { file_path: fileA } };
+        await ctx.waterfall('tools/execute', readTool, async () => {
+            setTime(DAY_WED + 11 * 60_000 + 20_000);
+            await ctx.emit('tools/result', readTool, toolOutcome({ lines: { added: 1, deleted: 0 } }));
+            return { isError: false, value: { ok: true } };
+        });
+        await ctx.emit('session/flush');
+        const after = await callSummary(webServer, 'preset=today');
+        // 上次活动 +631s → 下一次工具开始 +660s，间隔 29s 仍在 idle 内；工具到 +680s 结束。
+        assert.equal(after.totals.aiSeconds, 680, '长文件工具执行期同样计入，且与前后区间连续');
+        assert.equal(after.totals.aiAddedLines, 1, '工具跨度观测不得吞掉或伪造行数证据');
+
+        // 失败的第三方工具：错误必须原样抛回给工具注册表，同时它的执行时间仍如实计入。
+        setTime(DAY_WED + 12 * 60_000);
+        const failing = { agent: { id: 'sA' }, name: 'cursor_code', callId: 'cursor-call-fail', arguments: {} };
+        await assert.rejects(async () => {
+            await ctx.waterfall('tools/execute', failing, async () => {
+                setTime(DAY_WED + 12 * 60_000 + 5_000);
+                throw new Error('third-party tool exploded');
+            });
+        }, /third-party tool exploded/);
+        await ctx.emit('session/flush');
+        const failed = await callSummary(webServer, 'preset=today');
+        assert.equal(failed.totals.aiSeconds, 725, '失败工具到 +725s 的真实执行时间也要计入');
     }
     finally {
         await boot1.teardown();
